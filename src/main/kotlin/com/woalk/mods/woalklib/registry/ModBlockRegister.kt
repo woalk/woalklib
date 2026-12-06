@@ -185,7 +185,7 @@ abstract class ModBlockRegister <T: Block> : ModRegister<ModBlockRegister.BlockP
         id: String,
         block: BlockFactory<T>,
         properties: BlockPropertyFactory,
-        item: BlockItemFactory,
+        item: BlockItemFactory = ::BlockItem,
         itemProperties: Item.Properties = defaultItemSettings(),
     ): Block = register(id, defaultedBlock(block, properties, item, itemProperties)).block
 
