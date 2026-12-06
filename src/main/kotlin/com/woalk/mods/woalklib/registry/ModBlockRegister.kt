@@ -108,7 +108,7 @@ abstract class ModBlockRegister <T: Block> : ModRegister<ModBlockRegister.BlockP
     private val flammableBlocks = LinkedList<Pair<Block, FlammableInfo>>()
     private val foliageBlocks = LinkedList<Block>()
     private val markerBlocks = HashSet<Block>()
-    private val groupedBlocks = HashMap<ResourceKey<CreativeModeTab>, MutableSet<Block>>()
+    private val groupedBlocks = HashMap<ResourceKey<CreativeModeTab>, MutableList<Block>>()
 
     /**
      * A function that provides a fresh instance of the default [Item.Properties] that are used by this register.
@@ -299,7 +299,7 @@ abstract class ModBlockRegister <T: Block> : ModRegister<ModBlockRegister.BlockP
             val item = toRegister.item.itemGenerator(block, toRegister.item.itemProperties.setId(itemKey))
 
             if (toRegister.item.group != null) {
-                val groupSet = groupedBlocks.getOrPut(toRegister.item.group, ::HashSet)
+                val groupSet = groupedBlocks.getOrPut(toRegister.item.group, ::LinkedList)
                 groupSet.add(block)
             }
 
