@@ -7,6 +7,7 @@ import net.minecraft.world.item.CreativeModeTab
 import net.minecraft.world.item.Item
 import com.woalk.mods.woalklib.registry.ModItemRegister.PreItemRegister
 import com.woalk.mods.woalklib.registry.ModItemRegister.RegisteredItem
+import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents
 
 /**
  * A base class for classes that register [Item]s into the built-in `ITEMS` registry.
@@ -87,4 +88,11 @@ abstract class ModItemRegister: ModRegister<PreItemRegister<out Item>, Registere
         RegisteredItem(toRegister.itemFactory(toRegister.itemProperties.setId(key)), toRegister.group)
 
     override fun onRegister(toRegister: RegisteredItem<out Item>): Item = toRegister.item
+
+    override fun registerNow(key: ResourceKey<Item>, toRegister: RegisteredItem<out Item>) {
+        super.registerNow(key, toRegister)
+        if (toRegister.group != null) {
+            CreativeModeTabEvents.modifyOutputEvent(toRegister.group).register { it.accept(toRegister.item) }
+        }
+    }
 }
