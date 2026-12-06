@@ -1,6 +1,5 @@
 package com.woalk.mods.woalklib.registry
 
-import com.woalk.mods.woalklib.blocks.IBlockWithItem
 import com.woalk.mods.woalklib.config.LibWideConfigReader
 import net.fabricmc.fabric.api.client.rendering.v1.BlockColorRegistry
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents
@@ -9,7 +8,6 @@ import net.minecraft.client.color.block.BlockTintSources
 import net.minecraft.core.Registry
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
-import net.minecraft.references.BlockItemId
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.item.BlockItem
@@ -17,40 +15,84 @@ import net.minecraft.world.item.CreativeModeTab
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.Rarity
 import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.state.BlockBehaviour
 import java.util.*
 
 /**
  * A base class for classes that register [Block]s with the built-in `BLOCKS` registry,
  * including their [BlockItem]s, Creative Mode tabs and special behavior.
+ *
+ * @param T The type of [Block] that this subclass registers, in case you want to separate them thematically.
+ *          Otherwise, just use [Block].
  */
-abstract class ModBlockRegister : ModRegister<ModBlockRegister.BlockPreRegister<in Block>, Block>(BuiltInRegistries.BLOCK), IModClientRegister {
+abstract class ModBlockRegister <T: Block> : ModRegister<ModBlockRegister.BlockPreRegister<in T>, ModBlockRegister.RegisteredBlock<in T>, Block>(BuiltInRegistries.BLOCK), IModClientRegister {
+    /**
+     * A functional interface that corresponds to a [Block] constructor.
+     */
+    fun interface BlockFactory<B: Block> {
+        operator fun invoke(properties: BlockBehaviour.Properties): B
+    }
+    /** A functional type that creates a fresh [BlockBehaviour.Properties] to use. */
+    protected typealias BlockPropertyFactory = () -> BlockBehaviour.Properties
+    /** A functional type that corresponds to a [BlockItem] constructor. */
+    protected typealias BlockItemFactory = (Block, Item.Properties) -> BlockItem
+    /** A functional type that modifies an existing [Item.Properties] in-place. */
+    protected typealias ItemPropertyModifier = (Item.Properties) -> Unit
+
     /**
      * Represents a block queued for registration, with all information needed to perform the actual registration.
      *
-     * @param block The [Block] instance.
-     * @param item The optional [ItemPreRegister] containing information about how to handle this [block]'s [BlockItem].
+     * @param blockGenerator A function that's called to create a new [Block] instance. Usually, the constructor.
+     * @param blockPropertyGenerator A function that's called to create the [BlockBehaviour.Properties] of the [Block].
+     * @param item The optional [ItemPreRegister] containing information about how to handle this block's [BlockItem].
      *             If `null`, no [BlockItem] is generated.
-     * @param group The optional [CreativeModeTab] to add this block to. If `null`, the item will not be added to a tab.
-     *              Only works if an [item] instance is provided.
      */
-    data class BlockPreRegister <T: Block> (
-        val block: T,
+    data class BlockPreRegister <B: Block> (
+        val blockGenerator: BlockFactory<B>,
+        val blockPropertyGenerator: BlockPropertyFactory,
         val item: ItemPreRegister? = null,
-        val group: ResourceKey<CreativeModeTab>? = null
-    )
+    ) {
+        /**
+         * Create a new instance of [BlockPreRegister].
+         *
+         * @param blockGenerator A function that's called to create a new [Block] instance. Usually, the constructor.
+         * @param blockProperties The [BlockBehaviour.Properties] that shall be passed to the `blockGenerator`.
+         * @param item The optional [ItemPreRegister] containing information about how to handle this block's
+         *             [BlockItem].
+         *             If `null`, no [BlockItem] is generated.
+         */
+        constructor(
+            blockGenerator: BlockFactory<B>,
+            blockProperties: BlockBehaviour.Properties,
+            item: ItemPreRegister? = null,
+            group: ResourceKey<CreativeModeTab>? = null
+        ): this(blockGenerator, { blockProperties }, item)
+    }
 
     /**
      * Represents registration information for [BlockItem]s.
      *
      * @param itemGenerator A function that's called to create a new instance of the [BlockItem].
-     * @param itemPropertyGenerator A supplier to create the [Item.Properties] of the [BlockItem].
+     * @param itemProperties An instance of [Item.Properties] to assign to the [BlockItem].
+     * @param group The optional [CreativeModeTab] to add this block to. If `null`, the item will not be added to a tab.
      *
      * @see BlockPreRegister.item
      */
     data class ItemPreRegister(
-        val itemGenerator: (Block, Item.Properties) -> BlockItem,
-        val itemPropertyGenerator: (() -> Item.Properties),
+        val itemGenerator: BlockItemFactory,
+        val itemProperties: Item.Properties,
+        val group: ResourceKey<CreativeModeTab>? = null,
     )
+
+    data class RegisteredBlock<B: Block>(
+        val block: B,
+        val item: BlockItem? = null,
+        val itemId: ResourceKey<Item>? = null,
+    ) {
+        init {
+            if (item != null) requireNotNull(itemId)
+        }
+    }
 
     /**
      * Information about flammability of an item.
@@ -74,21 +116,10 @@ abstract class ModBlockRegister : ModRegister<ModBlockRegister.BlockPreRegister<
     protected open fun defaultItemSettings() = Item.Properties()
 
     /**
-     * The default [Item.Properties] used by this register's convenience functions.
-     * Do not modify this instance, as it will affect all following block registrations performed by this registry.
-     *
-     * @see defaultItemSettings
+     * A function that provides a fresh instance of [defaultItemSettings] with [Rarity.EPIC].
+     * This is used by [registerEpic].
      */
-    protected open var itemSettings = defaultItemSettings()
-
-    /**
-     * The default [Item.Properties] used by this register's [registerEpic] convenience functions,
-     * setting the [BlockItem] as [Rarity.EPIC].
-     * Do not modify this instance, as it will affect all following block registrations performed by this registry.
-     *
-     * @see defaultItemSettings
-     */
-    protected open var epicItemSettings = defaultItemSettings().rarity(Rarity.EPIC)
+    protected open fun epicItemSettings() = defaultItemSettings().rarity(Rarity.EPIC)
 
     /**
      * The default Creative Mode tab that [BlockItem]s in this registry are added to using the convenience functions.
@@ -96,135 +127,127 @@ abstract class ModBlockRegister : ModRegister<ModBlockRegister.BlockPreRegister<
     protected open var defaultCreativeModeTab = LibWideCreativeTabs.woalkItemsTabKey
 
     /**
-     * Backwards-compatible function for block registration.
+     * The Creative Mode tab that "hidden items" should be added to.
      *
-     * @param id The path for the block's [Identifier].
-     * @param triple An older form of representation of a [BlockPreRegister] instance.
+     * If [com.woalk.mods.woalklib.config.WoalkConfig.ignoreRestrictedItemRecommendations] is set to `true`,
+     * this resolves to [defaultCreativeModeTab].
+     * Otherwise, it resolves to `null`, adding them to no tab, making the item effectively hidden to players
+     * without commands.
      */
-    protected fun register(
-        id: String,
-        triple: Triple<Block, ((Block, Item.Properties) -> BlockItem)?, (() -> Item.Properties)?>
-    ) = register(
-        id,
-        BlockPreRegister(
-            triple.first,
-            if (triple.second != null && triple.third != null) ItemPreRegister(
-                triple.second!!,
-                triple.third!!,
-            ) else null,
-            defaultCreativeModeTab,
-        ),
-    )
-
-    /**
-     * Backwards-compatible function for block registration.
-     *
-     * @param key The [ResourceKey] to use as-is for the new block.
-     * @param triple An older form of representation of a [BlockPreRegister] instance.
-     */
-    protected fun register(
-        key: ResourceKey<Block>,
-        triple: Triple<Block, ((Block, Item.Properties) -> BlockItem)?, (() -> Item.Properties)?>
-    ) = register(
-        key,
-        BlockPreRegister(
-            triple.first,
-            if (triple.second != null && triple.third != null) ItemPreRegister(
-                triple.second!!,
-                triple.third!!,
-            ) else null,
-            defaultCreativeModeTab,
-        ),
-    )
+    protected open fun hiddenCreativeModeTab() =
+        if (LibWideConfigReader.woalkConfig.ignoreRestrictedItemRecommendations) defaultCreativeModeTab else null
 
     //region Helper methods for porting compatibility
     /**
-     * Backwards-compatible function for block registration.
+     * Function to create a [BlockPreRegister] instance with backwards-compatible exploded syntax.
+     *
+     * @see BlockPreRegister
+     * @see ItemPreRegister
+     */
+    protected fun defaultedBlock(
+        blockGenerator: BlockFactory<T>,
+        blockPropertyGenerator: BlockPropertyFactory,
+        itemGenerator: BlockItemFactory? = ::BlockItem,
+        itemProperties: Item.Properties? = defaultItemSettings(),
+        group: ResourceKey<CreativeModeTab>? = defaultCreativeModeTab,
+    ) = BlockPreRegister(
+        blockGenerator,
+        blockPropertyGenerator,
+        if (itemGenerator != null && itemProperties != null) {
+            ItemPreRegister(itemGenerator, itemProperties, group)
+        } else null,
+    )
+
+    /**
+     * Function to create a [BlockPreRegister] instance with backwards-compatible exploded syntax.
+     * The created instance does not include an [ItemPreRegister], meaning no [BlockItem] will be created.
+     *
+     * @see BlockPreRegister
+     * @see defaultedBlock
+     */
+    protected fun defaultedBlockWithoutItem(
+        blockGenerator: BlockFactory<T>,
+        blockPropertyGenerator: BlockPropertyFactory,
+    ) = defaultedBlock(blockGenerator, blockPropertyGenerator, null, null, null)
+
+    /**
+     * Convenience function for block registration.
      *
      * @param id The path for the block's [Identifier].
-     * @param pair An older form of representation for a [BlockPreRegister] instance, using a default [BlockItem].
+     * @param block A [Block] constructor to tell which [Block] subclass to use for this block.
+     *              If nonstandard constructor parameters are present, they need to be initialized here in a lambda.
+     * @param properties The [BlockBehaviour.Properties] to assign to the [block].
+     * @param item A [BlockItem] constructor to tell which [BlockItem] subclass to use for this block.
+     *
+     * @return The [Block] after it was instantiated and properties were assigned.
      */
     protected fun register(
         id: String,
-        pair: Pair<Block, (() -> Item.Properties)?>
-    ) = register(id, Triple(pair.first, ::BlockItem, pair.second))
+        block: BlockFactory<T>,
+        properties: BlockPropertyFactory,
+        item: BlockItemFactory,
+        itemProperties: Item.Properties = defaultItemSettings(),
+    ): Block = register(id, defaultedBlock(block, properties, item, itemProperties)).block
 
     /**
-     * Backwards-compatible function for block registration.
-     * This is the simplest way of registering a block.
-     *
-     * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
-     */
-    protected fun register(id: String, block: Block): Block =
-        register(id, Pair(block) { itemSettings }).block
-
-    /**
-     * Backwards-compatible function for block registration.
-     *
-     * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
-     * @param item A [BlockItem] constructor to tell which [BlockItem] subclass to use for this block.
-     */
-    protected fun register(id: String, block: Block, item: (Block, Item.Properties) -> BlockItem): Block =
-        register(id, Triple(block, item) { itemSettings }).block
-
-    /**
-     * Backwards-compatible function for block registration.
+     * Convenience function for block registration.
      * The item will be marked as [Rarity.EPIC] using [epicItemSettings].
      *
      * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
-     */
-    protected fun registerEpic(id: String, block: Block): Block =
-        register(id, Pair(block) { epicItemSettings }).block
-
-    /**
-     * Backwards-compatible function for block registration.
-     * The item will be marked as [Rarity.EPIC] using [epicItemSettings].
-     *
-     * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
+     * @param block A [Block] constructor to tell which [Block] subclass to use for this block.
+     *              If nonstandard constructor parameters are present, they need to be initialized here in a lambda.
+     * @param properties The [BlockBehaviour.Properties] to assign to the [block].
      * @param item A [BlockItem] constructor to tell which [BlockItem] subclass to use for this block.
+     *
+     * @return The [Block] after it was instantiated and properties were assigned.
      */
-    protected fun registerEpic(id: String, block: Block, item: (Block, Item.Properties) -> BlockItem): Block =
-        register(id, Triple(block, item) { epicItemSettings }).block
+    protected fun registerEpic(
+        id: String,
+        block: BlockFactory<T>,
+        properties: BlockPropertyFactory,
+        item: BlockItemFactory = ::BlockItem,
+        itemPropertyModifier: ItemPropertyModifier = {},
+    ): Block =
+        register(id, defaultedBlock(block, properties, item, epicItemSettings().apply(itemPropertyModifier))).block
 
     /**
-     * Backwards-compatible function for block registration.
+     * Convenience function for block registration.
      * The item will not be added to the [defaultCreativeModeTab] unless
      * [com.woalk.mods.woalklib.config.WoalkConfig.ignoreRestrictedItemRecommendations]
      * is set to `true`.
      *
      * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
+     * @param block A [Block] constructor to tell which [Block] subclass to use for this block.
+     *              If nonstandard constructor parameters are present, they need to be initialized here in a lambda.
+     * @param properties The [BlockBehaviour.Properties] to assign to the [block].
+     * @param item A [BlockItem] constructor to tell which [BlockItem] subclass to use for this block.
+     *
+     * @return The [Block] after it was instantiated and properties were assigned.
      */
-    protected fun registerHidden(id: String, block: Block): Block =
-        register(id, BlockPreRegister(
-            block,
-            ItemPreRegister(::BlockItem) { epicItemSettings },
-            if (LibWideConfigReader.woalkConfig.ignoreRestrictedItemRecommendations) defaultCreativeModeTab else null
-        )).block
+    protected fun registerHidden(
+        id: String,
+        block: BlockFactory<T>,
+        properties: BlockPropertyFactory,
+        item: BlockItemFactory = ::BlockItem,
+        itemPropertyModifier: ItemPropertyModifier = {},
+    ): Block = register(id, defaultedBlock(
+        block, properties, item, epicItemSettings().apply(itemPropertyModifier), hiddenCreativeModeTab()
+    )).block
 
     /**
      * Backwards-compatible function for block registration.
      * No [BlockItem] is registered for this block.
      *
      * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
+     * @param block A [Block] constructor to tell which [Block] subclass to use for this block.
+     *              If nonstandard constructor parameters are present, they need to be initialized here in a lambda.
+     * @param properties The [BlockBehaviour.Properties] to assign to the [block].
      */
-    protected fun registerNoItem(id: String, block: Block): Block =
-        register(id, Pair(block, null)).block
-
-    /**
-     * Backwards-compatible function for block registration.
-     *
-     * @param id The path for the block's [Identifier].
-     * @param block The block instance to register.
-     * @param itemSettings The [Item.Properties] to use for the [BlockItem].
-     */
-    protected fun register(id: String, block: Block, itemSettings: Item.Properties) =
-        register(id, Pair(block) { itemSettings }).block
+    protected fun registerNoItem(
+        id: String,
+        block: BlockFactory<T>,
+        properties: BlockPropertyFactory,
+    ): Block = register(id, BlockPreRegister(block, properties)).block
     //endregion
 
     //region Helper methods for special kinds of blocks
@@ -256,43 +279,44 @@ abstract class ModBlockRegister : ModRegister<ModBlockRegister.BlockPreRegister<
     //endregion
 
     override fun registerNow(
-        id: String,
-        toRegister: BlockPreRegister<in Block>
+        key: ResourceKey<Block>,
+        toRegister: RegisteredBlock<in T>
     ) {
-        val identifier = Identifier.fromNamespaceAndPath(getNamespace(id), id)
-        val blockItemId = BlockItemId(
-            ResourceKey.create(Registries.BLOCK, identifier),
-            ResourceKey.create(Registries.ITEM, identifier),
-        )
-        toRegister.block.properties().setId(blockItemId.block)
-        super.registerNow(id, toRegister)
+        super.registerNow(key, toRegister)
         if (toRegister.item != null) {
-            val item = toRegister.item.itemGenerator.invoke(toRegister.block, toRegister.item.itemPropertyGenerator().apply {
-                setId(blockItemId.item)
-            })
-            Registry.register(
-                BuiltInRegistries.ITEM, Identifier.fromNamespaceAndPath(getNamespace(id), id), item
-            )
-            if (toRegister.group != null) {
-                val groupSet = groupedBlocks.getOrPut(toRegister.group, ::HashSet)
-                groupSet.add(toRegister.block)
-            }
+            Registry.register(BuiltInRegistries.ITEM, toRegister.itemId!!, toRegister.item)
             if (markerBlocks.contains(toRegister.block)) {
-                MarkerRegistry.markerItems.add(item)
+                MarkerRegistry.markerItems.add(toRegister.item)
             }
-            if (toRegister.block is IBlockWithItem) {
-                toRegister.block.item = item
-            }
+            toRegister.block.asItem() // Populate reference for later use
         }
     }
 
-    override fun onRegister(toRegister: BlockPreRegister<in Block>): Block = toRegister.block
+    override fun registerWithKey(key: ResourceKey<Block>, toRegister: BlockPreRegister<in T>): RegisteredBlock<in T> {
+        val block = toRegister.blockGenerator(toRegister.blockPropertyGenerator().setId(key))
+        val (item, itemKey) = if (toRegister.item != null) {
+            val itemKey = ResourceKey.create(Registries.ITEM, key.identifier())
+            val item = toRegister.item.itemGenerator(block, toRegister.item.itemProperties.setId(itemKey))
+
+            if (toRegister.item.group != null) {
+                val groupSet = groupedBlocks.getOrPut(toRegister.item.group, ::HashSet)
+                groupSet.add(block)
+            }
+
+            Pair(item, itemKey)
+        } else Pair(null, null)
+
+        return RegisteredBlock(block, item, itemKey)
+    }
+
+    override fun onRegister(toRegister: RegisteredBlock<in T>) = toRegister.block
 
     override fun registerAll() {
         super.registerAll()
         for ((block, info) in flammableBlocks) {
             FlammableBlockRegistry.getDefaultInstance().add(block, info.burn, info.spread)
         }
+        flammableBlocks.clear()
         for ((group, blocks) in groupedBlocks) {
             CreativeModeTabEvents.modifyOutputEvent(group).register {
                 for (block in blocks) {
@@ -300,6 +324,7 @@ abstract class ModBlockRegister : ModRegister<ModBlockRegister.BlockPreRegister<
                 }
             }
         }
+        groupedBlocks.clear()
         markerBlocks.clear()
     }
 

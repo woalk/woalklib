@@ -10,7 +10,7 @@ import net.minecraft.world.item.CreativeModeTab
 /**
  * This class provides Creative Mode tabs for usage of all Woalk mods.
  */
-object LibWideCreativeTabs: ModRegister<CreativeModeTab, CreativeModeTab>(BuiltInRegistries.CREATIVE_MODE_TAB) {
+object LibWideCreativeTabs: SimpleModRegister<CreativeModeTab>(BuiltInRegistries.CREATIVE_MODE_TAB) {
     /**
      * The resource key for the [woalkItemsTab].
      */
@@ -26,5 +26,6 @@ object LibWideCreativeTabs: ModRegister<CreativeModeTab, CreativeModeTab>(BuiltI
     )
 
     override fun getModId() = WoalklibMod.MOD_ID
+    override fun registerWithKey(key: ResourceKey<CreativeModeTab>, toRegister: CreativeModeTab) = toRegister
     override fun onRegister(toRegister: CreativeModeTab): CreativeModeTab = toRegister
 }
